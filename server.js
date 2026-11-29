@@ -8,14 +8,20 @@ const path = require("path");
 
 const app = express();
 const PORT = process.env.PORT || 3000;
+const IS_VERCEL = process.env.VERCEL === "1";
 
 const DATA_FILE = path.join(__dirname, "data", "feedback.json");
 
 app.use(cors());
 app.use(express.json());
-app.use(express.static(path.join(__dirname, "public")));
 
-// Save feedback
+// Serve frontend files locally.
+// Vercel serves files inside public/ automatically.
+if (!IS_VERCEL) {
+    app.use(express.static(path.join(__dirname, "public")));
+}
+
+// Save feedback locally
 async function saveFeedback(feedback) {
     await fs.mkdir(path.dirname(DATA_FILE), { recursive: true });
 
@@ -49,7 +55,14 @@ app.post("/api/feedback", async (req, res) => {
     try {
         const { name, email, message } = req.body;
 
-        if (!name || !email || !message) {
+        if (
+            typeof name !== "string" ||
+            typeof email !== "string" ||
+            typeof message !== "string" ||
+            !name.trim() ||
+            !email.trim() ||
+            !message.trim()
+        ) {
             return res.status(400).json({
                 success: false,
                 error: "Please fill in all fields."
@@ -57,7 +70,7 @@ app.post("/api/feedback", async (req, res) => {
         }
 
         if (
-            !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
+            !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) ||
             name.length > 100 ||
             email.length > 254 ||
             message.length > 5000
@@ -76,7 +89,11 @@ app.post("/api/feedback", async (req, res) => {
             submittedAt: new Date().toISOString()
         };
 
-        await saveFeedback(feedback);
+        // Save to JSON only during local development.
+        // Production submissions are forwarded to n8n.
+        if (!IS_VERCEL) {
+            await saveFeedback(feedback);
+        }
 
         // Forward submission to n8n
         const webhookUrl = process.env.N8N_WEBHOOK_URL;
@@ -96,6 +113,8 @@ app.post("/api/feedback", async (req, res) => {
                     webhookResponse.status
                 );
             }
+        } else {
+            console.error("N8N_WEBHOOK_URL is not configured.");
         }
 
         res.status(201).json({
@@ -113,6 +132,12 @@ app.post("/api/feedback", async (req, res) => {
     }
 });
 
-app.listen(PORT, () => {
-    console.log(`MiniFlow running at http://localhost:${PORT}`);
-});
+// Start local server only.
+// Vercel manages the production server.
+if (!IS_VERCEL) {
+    app.listen(PORT, () => {
+        console.log(`MiniFlow running at http://localhost:${PORT}`);
+    });
+}
+
+module.exports = app;
